@@ -69,6 +69,8 @@ class Sound {
       const next = { receiving: !!s.receiving, sending: !!s.sending, error: String(s.error || '') };
       const ll = s.lossless ? `${s.lossless.in ? 'in' : '-'}/${s.lossless.out ? 'out' : '-'}` : '';
       if (ll && ll !== this.saidLossless) this._log('lossless with', this._who(), (this.saidLossless = ll));
+      const bl = s.buffer ? `dropouts ${s.buffer.under | 0}, skips ${s.buffer.skips | 0}, now ${Math.round((s.buffer.target | 0) / 48)} ms, sender gaps ${s.buffer.gaps | 0}, in Hz last 2 s ${s.buffer.inRate | 0} (recent ${(s.buffer.rates || []).slice(-6).join(' ')})` : '';
+      if (bl && bl !== this.saidBuffer) this._log('lossless buffer with', this._who(), (this.saidBuffer = bl));
       const started = next.receiving && !this.status.receiving;
       if (next.receiving !== this.status.receiving || next.sending !== this.status.sending || next.error !== this.status.error) {
         this._log('state with', this._who(), 'receiving', next.receiving, 'sending', next.sending, next.error ? 'error ' + next.error : '');
@@ -82,7 +84,7 @@ class Sound {
     ipcMain.on('sound-ready', (e) => {
       if (!this.win || e.sender !== this.win.webContents) return;
       this.ready = true;
-      this._toWin({ t: 'volume', volume: this.cfg.volume });
+      this._toWin({ t: 'volume', volume: this.cfg.volume, buffer: this.cfg.losslessBuffer || 0 });
       this.routes.push();
       for (const m of this.queue.splice(0)) this.win.webContents.send('sound', m);
     });
@@ -125,7 +127,7 @@ class Sound {
     const receive = this._on('receive');
     if (connected) this.link.send({ t: T.AUDIO_POLICY, accept: receive });
     if (!receive) this._toWin({ t: T.AUDIO_STOP, dir: 'm2w' });
-    this._toWin({ t: 'volume', volume: this.cfg.volume });
+    this._toWin({ t: 'volume', volume: this.cfg.volume, buffer: this.cfg.losslessBuffer || 0 });
     this.routes.push();
     const want = connected && this._on('send') && this.macAccepts;
     const line = `with ${this._who()}: connected ${connected}, play ${receive}, send ${this._on('send')}, they accept ${this.macAccepts} -> ${want ? 'sending' : 'not sending'}`;

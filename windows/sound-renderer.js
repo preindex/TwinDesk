@@ -16,12 +16,19 @@ let error = '';
 // data channel 'pcm' and, once the receiver says 'lossless', sends the helper's 48 kHz float32 frames over
 // it untouched (≈3 Mb/s) and stops the Opus track. Each message: u32 sequence, then interleaved stereo.
 // Older TwinDesks and the Mac never answer on the channel, so they keep Opus.
-const LOSSLESS_TARGET = 960; // receiver buffer, frames (20 ms)
+let bufferMs = 0; // Quality › Buffer: 0 = Auto (starts at 40 ms, grows after a dropout), else fixed
+const target = () => (bufferMs ? bufferMs * 48 : 1920); // frames
+function setBuffer(ms) {
+  const v = [0, 10, 20, 40, 80].includes(ms) ? ms : 0;
+  if (v === bufferMs) return;
+  bufferMs = v;
+  if (recv && recv.node) recv.node.port.postMessage({ target: target(), grow: !bufferMs });
+}
 const CHUNK = 480; // frames per message (10 ms, 3.8 KB)
 
 function report() {
   api.state({ receiving: !!(recv && recv.playing), sending: !!(send && send.connected), error, info: outs.info(),
-    lossless: { in: !!(recv && recv.lossless), out: !!(send && send.lossless) } });
+    lossless: { in: !!(recv && recv.lossless), out: !!(send && send.lossless) }, buffer: recv && recv.stats ? { ...recv.stats, rates: recv.rates || [] } : null });
 }
 
 // Opus at 128 kbps stereo, in an SDP we set as the remote description (the encoder reads it there).
@@ -80,7 +87,18 @@ async function lossless(me, dc) {
     const actx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
     me.actx = actx;
     await actx.audioWorklet.addModule('../shared/pcm-lossless-worklet.js');
-    const node = new AudioWorkletNode(actx, 'pcm-lossless', { outputChannelCount: [2], processorOptions: { target: LOSSLESS_TARGET } });
+    const node = new AudioWorkletNode(actx, 'pcm-lossless', { outputChannelCount: [2], processorOptions: { target: target(), grow: !bufferMs } });
+    me.node = node;
+    node.port.onmessage = (e) => { // dropouts and the buffer they grew it to, to the log when they change
+      const st = e.data || {};
+      if (recv !== me) return;
+      if (st.under !== (me.lastUnder | 0)) console.warn('[lossless] dropout', st); // the rate around it
+      me.rates = [...(me.rates || []).slice(-29), st.inRate]; // the last minute
+      me.lastUnder = st.under;
+      if (me.stats && me.stats.under === st.under && me.stats.skips === st.skips && me.stats.gaps === st.gaps) { me.stats = st; return; }
+      me.stats = st;
+      report();
+    };
     const dest = actx.createMediaStreamDestination();
     dest.channelCount = 2;
     node.connect(dest);
@@ -229,7 +247,7 @@ api.on((m) => {
     case 'start-send': startSend(m.session, m.ice, m.pcm, m.lossless); break;
     case 'stop-send': stopSend(); break;
     case 'stop-all': closeRecv(); stopSend(); break;
-    case 'volume': outs.volume(m.volume); break;
+    case 'volume': outs.volume(m.volume); setBuffer(m.buffer); break;
     case 'route': outs.route(m); break; // its speakers and sync (shared/sound-route.js)
   }
 });

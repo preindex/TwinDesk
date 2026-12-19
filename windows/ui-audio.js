@@ -22,6 +22,13 @@ UI.tab({
     const volume = UI.slider({ min: 0, max: 1, step: 0.05, format: (v) => Math.round(v * 100) + '%' }, (v) => set({ volume: v }));
     const mute = UI.switch((v) => set({ muteLocal: v }), { label: I18n.t('Mute {me} while sending') });
     const lossless = UI.switch((v) => set({ lossless: v }), { label: I18n.t('Lossless sound') });
+    const buffer = UI.select([
+      { value: 0, label: I18n.t('Auto (40 ms, grows if it crackles)') },
+      { value: 10, label: I18n.t('10 ms') },
+      { value: 20, label: I18n.t('20 ms') },
+      { value: 40, label: I18n.t('40 ms') },
+      { value: 80, label: I18n.t('80 ms') },
+    ], (v) => set({ losslessBuffer: Number(v) }));
     const recvState = UI.row('', '', [], { literal: true });
     const sendState = UI.row('', '', [], { literal: true });
     const pair = UI.dirCards(
@@ -35,7 +42,8 @@ UI.tab({
       ] },
     );
     // Its own card: the mixer (computers) hides the pair above, and this is for computers.
-    const losslessCard = UI.card(I18n.t('Quality'), [UI.row(I18n.t('Lossless sound'), I18n.t('Uncompressed, about 3 Mbps, when {me} sends its sound to another PC on a wired network. On Wi-Fi it can drop out.'), [lossless])]);
+    const losslessCard = UI.card(I18n.t('Quality'), [UI.row(I18n.t('Lossless sound'), I18n.t('Uncompressed, about 3 Mbps, when {me} sends its sound to another PC on a wired network. On Wi-Fi it can drop out.'), [lossless]),
+      UI.row(I18n.t('Buffer'), I18n.t('For lossless sound played on {me}. Smaller is less delay; if it crackles, make it bigger'), [buffer])]);
     const phoneCard = UI.phoneAudioCard(); // a phone: its sound here over Bluetooth, its media controls
     const micCard = UI.micCard ? UI.micCard() : null; // Microphone, each way (shared/ui-mic.js)
     const cap = UI.audioCaptureCard ? UI.audioCaptureCard({ mute: false }) : null; // engine and mute (shared/ui-web.js)
@@ -64,6 +72,7 @@ UI.tab({
       volume.set(a.volume);
       mute.set(a.muteLocal);
       lossless.set(!!a.lossless);
+      buffer.set(a.losslessBuffer || 0);
       recvState.hidden = !a.receive;
       const nm = UI.peer(s).name;
       const phone = UI.phoneSound && UI.phoneSound(s);

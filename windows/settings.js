@@ -176,6 +176,7 @@ function normalize(s) {
       volume: Math.round(num(audio.volume, 1, 0, 1) * 100) / 100,
       send: bool(audio.send, false), // send this PC's sound to the Mac (dir w2m)
       muteLocal: bool(audio.muteLocal, false), // silence this PC while sending
+      losslessBuffer: [0, 10, 20, 40, 80].includes(audio.losslessBuffer) ? audio.losslessBuffer : 0, // Quality › Buffer for lossless sound played here: 0 = Auto (40 ms, grows after a dropout)
       lossless: bool(audio.lossless, false), // Lossless sound: uncompressed to another PC on a direct link (sound-renderer.js), off until turned on
       routes: normRoutes(audio.routes), // the mixer: each sender's sound on which of our speakers, how loud (shared/sound-route.js)
       buffer: require('../shared/sound-route.js').normBuffer(audio.buffer), // Sound buffer, ms: 0 (lowest delay), 100 or 250
