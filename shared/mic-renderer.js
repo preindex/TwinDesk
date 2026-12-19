@@ -109,7 +109,7 @@ async function losslessRecv(me, dc) {
   try {
     const actx = (me.actx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' }));
     await actx.audioWorklet.addModule('pcm-lossless-worklet.js');
-    const node = new AudioWorkletNode(actx, 'pcm-lossless', { outputChannelCount: [2], processorOptions: { target: 960 } });
+    const node = new AudioWorkletNode(actx, 'pcm-lossless', { outputChannelCount: [2], processorOptions: { target: 1920 } }); // Auto: 40 ms, grows after a dropout
     const dest = actx.createMediaStreamDestination();
     dest.channelCount = 2;
     node.connect(dest);

@@ -106,7 +106,7 @@ async function losslessSound(my, dc) {
   try {
     const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
     await ctx.audioWorklet.addModule('../shared/pcm-lossless-worklet.js');
-    const node = new AudioWorkletNode(ctx, 'pcm-lossless', { outputChannelCount: [2], processorOptions: { target: 960 } });
+    const node = new AudioWorkletNode(ctx, 'pcm-lossless', { outputChannelCount: [2], processorOptions: { target: 1920 } }); // Auto: 40 ms, grows after a dropout
     const dest = ctx.createMediaStreamDestination();
     dest.channelCount = 2;
     node.connect(dest);

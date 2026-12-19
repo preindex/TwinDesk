@@ -12,7 +12,8 @@ class PcmLossless extends AudioWorkletProcessor {
   constructor(opts) {
     super();
     const o = (opts && opts.processorOptions) || {};
-    this.target = Math.max(240, Math.min(9600, o.target | 0 || 960)); // frames (960 = 20 ms)
+    this.target = Math.max(240, Math.min(9600, o.target | 0 || 1920)); // frames (1920 = 40 ms)
+    this.grow = o.grow !== false; // Auto: +10 ms after each dropout; a fixed buffer stays
     this.cap = 48000 * 2; // 2 s ring, frames
     this.L = new Float32Array(this.cap);
     this.R = new Float32Array(this.cap);
@@ -22,14 +23,22 @@ class PcmLossless extends AudioWorkletProcessor {
     this.primed = false;
     this.under = 0;
     this.skips = 0;
+    this.ticks = 0;
+    this.inFrames = 0; // pushed since the last report: the sender's real rate
+    this.gaps = 0; // pushes after more than 50 ms of nothing (the sender went quiet)
+    this.lastPush = 0;
+    this.fade = 0; // frames left of a fade-in after a dropout (no click when it starts again)
     this.port.onmessage = (e) => {
       if (e.data instanceof Float32Array) this.push(e.data);
-      else if (e.data && e.data.target) this.target = Math.max(240, Math.min(9600, e.data.target | 0));
+      else if (e.data && e.data.target) { this.target = Math.max(240, Math.min(9600, e.data.target | 0)); if ('grow' in e.data) this.grow = !!e.data.grow; }
     };
   }
 
   push(f) {
     const n = f.length >> 1;
+    this.inFrames += n;
+    if (this.lastPush && currentTime - this.lastPush > 0.05) this.gaps++;
+    this.lastPush = currentTime;
     for (let i = 0; i < n; i++) {
       const k = (this.w + i) % this.cap;
       this.L[k] = f[i * 2];
@@ -79,16 +88,24 @@ class PcmLossless extends AudioWorkletProcessor {
     const err = (this.fill - this.target) / this.target;
     const rate = 1 + Math.max(-MAX_SKEW, Math.min(MAX_SKEW, err * 0.01));
     for (let i = 0; i < n; i++) {
-      if (this.w - this.r < 3) { // ran dry: silence for the rest, then wait for the target again
-        l.fill(0, i);
-        if (r) r.fill(0, i);
+      if (this.w - this.r < 3) { // ran dry: fade out what's left of this block, wait for a bigger buffer
+        const k0 = i;
+        for (let k = i; k < n; k++) { l[k] = k === k0 ? l[Math.max(0, k0 - 1)] * 0.5 : 0; if (r) r[k] = k === k0 ? r[Math.max(0, k0 - 1)] * 0.5 : 0; }
         this.primed = false;
         this.under++;
+        if (this.grow) this.target = Math.min(4800, this.target + 480); // Auto: +10 ms each time, up to 100 ms
+        this.fade = 240;
         break;
       }
-      l[i] = this.sample(this.L, this.r);
-      if (r) r[i] = this.sample(this.R, this.r);
+      let g = 1;
+      if (this.fade > 0) { g = 1 - this.fade / 240; this.fade--; } // 5 ms fade-in after a dropout
+      l[i] = this.sample(this.L, this.r) * g;
+      if (r) r[i] = this.sample(this.R, this.r) * g;
       this.r += rate;
+    }
+    if (++this.ticks % 750 === 0) { // ~2 s (750 × 128 frames)
+      this.port.postMessage({ under: this.under, skips: this.skips, target: this.target, inRate: Math.round(this.inFrames / 2), gaps: this.gaps });
+      this.inFrames = 0;
     }
     // Rebase both positions now and then so the fractional read keeps its precision.
     if (this.r > 1e9) { const b = Math.floor(this.r / this.cap) * this.cap; this.r -= b; this.w -= b; }
