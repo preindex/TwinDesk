@@ -14,6 +14,8 @@
     const recvSw = UI.switch((v) => api.setAudio({ micReceive: v }), { label: t('Use {name}’s microphone on {me}') });
     const input = UI.select([{ value: '', label: t('Default microphone') }], (v) => api.setAudio({ micDevice: v }));
     const output = UI.select([{ value: '', label: t('Found by itself') }], (v) => api.setAudio({ micOut: v }));
+    const lossSw = UI.switch((v) => api.setAudio({ micLossless: v }), { label: t('Lossless microphone') });
+    const lossRow = UI.row(t('Lossless microphone'), t('Uncompressed, with no echo cancellation, noise suppression or automatic gain. For wired networks and a microphone (or NVIDIA Broadcast) that cleans its own sound'), [lossSw]);
     const sendRow = UI.row(t('Use {me}’s microphone on {name}'), '', [sendSw]);
     const inRow = UI.row(t('Microphone'), '', [input]);
     const recvRow = UI.row(t('Use {name}’s microphone on {me}'), '', [recvSw]);
@@ -24,7 +26,7 @@
     const wait = UI.select(waits(), (v) => api.setAudio({ micFollowMs: Number(v) }));
     const followRow = UI.row(t('Follow the computer in use'), '', [followSw]);
     const waitRow = UI.row(t('Wait before moving'), '', [wait]);
-    const el = UI.card(t('Microphone'), [sendRow, inRow, recvRow, outRow, followRow, waitRow]);
+    const el = UI.card(t('Microphone'), [sendRow, inRow, lossRow, recvRow, outRow, followRow, waitRow]);
 
     function update(s) {
       const a = s.audio || {};
@@ -35,6 +37,8 @@
       recvSw.set(!!a.micReceive);
       sendRow.hidden = phone; // a phone takes no microphone from here
       inRow.hidden = !a.micSend || phone;
+      lossRow.hidden = phone; // the sender's setting
+      lossSw.set(!!a.micLossless);
       outRow.hidden = !a.micReceive || !!m.linux;
       input.options([{ value: '', label: t('Default microphone') }, ...(m.inputs || []).filter((d) => d.id && d.id !== 'default').map((d) => ({ value: d.id, label: d.label }))]);
       output.options([{ value: '', label: t('Found by itself') }, ...(m.outputs || []).filter((d) => d.id && d.id !== 'default').map((d) => ({ value: d.id, label: d.label }))]);

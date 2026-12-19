@@ -3,7 +3,7 @@
 // app can pick (Windows' MFCreateVirtualCamera). Its media source, windows-helper/bin/
 // twindesk-vcam-<arch>.dll, is registered once for the whole PC (one UAC prompt,
 // scripts/vcam-install.ps1); twindesk-vcam.exe then adds the camera for this user, and feeds it the
-// frames TwinDesk sends (NV12, 1280×720) through shared memory. Windows 10 has no virtual cameras.
+// frames TwinDesk sends (NV12, 1920×1080) through shared memory. Windows 10 has no virtual cameras.
 const { app } = require('electron');
 const { execFile, spawn } = require('child_process');
 const crypto = require('crypto');

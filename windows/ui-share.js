@@ -51,6 +51,8 @@ UI.tab({
       { value: 30, label: t('High, 30 Mbps') },
       { value: 50, label: t('Best, 50 Mbps (wired)') },
       { value: 80, label: t('Max, 80 Mbps (wired)') },
+      { value: 150, label: t('LAN, 150 Mbps (2.5 Gb wired)') },
+      { value: 300, label: t('LAN, 300 Mbps (10 Gb wired)') },
     ], (v) => set({ mbps: Number(v) }));
     const paceRow = UI.paceRow(); // One Playback setting, synced with the other computer
     // Frame rate: the monitor's refresh rate unless capped (pcscreen.js; a change starts a new session).

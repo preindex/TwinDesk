@@ -21,6 +21,7 @@ UI.tab({
     const set = (partial) => api.setAudio(partial);
     const volume = UI.slider({ min: 0, max: 1, step: 0.05, format: (v) => Math.round(v * 100) + '%' }, (v) => set({ volume: v }));
     const mute = UI.switch((v) => set({ muteLocal: v }), { label: I18n.t('Mute {me} while sending') });
+    const lossless = UI.switch((v) => set({ lossless: v }), { label: I18n.t('Lossless sound') });
     const recvState = UI.row('', '', [], { literal: true });
     const sendState = UI.row('', '', [], { literal: true });
     const pair = UI.dirCards(
@@ -33,6 +34,8 @@ UI.tab({
         sendState,
       ] },
     );
+    // Its own card: the mixer (computers) hides the pair above, and this is for computers.
+    const losslessCard = UI.card(I18n.t('Quality'), [UI.row(I18n.t('Lossless sound'), I18n.t('Uncompressed, about 3 Mbps, when {me} sends its sound to another PC on a wired network. On Wi-Fi it can drop out.'), [lossless])]);
     const phoneCard = UI.phoneAudioCard(); // a phone: its sound here over Bluetooth, its media controls
     const micCard = UI.micCard ? UI.micCard() : null; // Microphone, each way (shared/ui-mic.js)
     const cap = UI.audioCaptureCard ? UI.audioCaptureCard({ mute: false }) : null; // engine and mute (shared/ui-web.js)
@@ -42,6 +45,7 @@ UI.tab({
       ...(airplay ? [airplay.el] : []),
       ...(mix ? [mix.el] : []),
       pair.el,
+      losslessCard,
       ...(cap ? [cap.el] : []),
       ...(micCard ? [micCard.el] : []),
       phoneCard.el,
@@ -59,6 +63,7 @@ UI.tab({
       pair.update(s);
       volume.set(a.volume);
       mute.set(a.muteLocal);
+      lossless.set(!!a.lossless);
       recvState.hidden = !a.receive;
       const nm = UI.peer(s).name;
       const phone = UI.phoneSound && UI.phoneSound(s);

@@ -2,7 +2,7 @@
 // Where a running camera's picture goes (Windows, Mac and Linux). Its window (the other computer's
 // camera, or a phone's) is hidden and sends the picture on (shared/vcam-feed.js): to the Camera tab
 // ('vcam:preview', a small JPEG, passed to ui()), and while Virtual camera is on to a camera every
-// app on this computer can pick ("TwinDesk Camera": NV12, 1280×720, on 'vcam:frame', to the
+// app on this computer can pick ("TwinDesk Camera": NV12, 1920×1080, on 'vcam:frame', to the
 // driver's feed process; black without frames). The windows say hello and are told what to do
 // ('vcam:set' {vcam, rotate}). Virtual camera is off until turned on; turning it on installs the
 // camera the first time (each platform's driver: windows/vcam.js, linux/vcam.js, mac/vcam.js).
@@ -19,7 +19,7 @@
 // ui() → the main window (the tab's picture goes there).
 'use strict';
 
-const FRAME = 1280 * 720 * 3 / 2;
+const FRAME = 1920 * 1080 * 3 / 2; // as VCAM_FRAME (windows-helper/vcam/vcam.h)
 const IDLE_MS = 5000; // no frames this long: the feed process goes (it starts again with the next one)
 const LIVE_MS = 2000;
 

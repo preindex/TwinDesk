@@ -7,8 +7,8 @@
 #pragma once
 #include <windows.h>
 
-#define VCAM_W 1280
-#define VCAM_H 720
+#define VCAM_W 1920 // 1080p: what video call apps take at most (4K would be ~370 MB/s through the pipe)
+#define VCAM_H 1080
 #define VCAM_FPS 30
 #define VCAM_FRAME (VCAM_W * VCAM_H * 3 / 2) // NV12
 #define VCAM_NAME L"TwinDesk Camera"
