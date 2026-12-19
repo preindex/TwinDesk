@@ -30,7 +30,7 @@ namespace MacShare
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int max);
         [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
-        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+        [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(IntPtr h);
         [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
         [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
         [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
@@ -283,7 +283,7 @@ namespace MacShare
         const uint WM_CANCELMODE = 0x1F, SWP_NOSIZE = 1, SWP_ASYNCWINDOWPOS = 0x4000;
 
         [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Native.POINT p);
-        [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+        [DllImport("user32.dll")] internal static extern bool IsZoomed(IntPtr h);
         [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
 
         public static uint[] MoveVks = new uint[0]; // the move key's virtual keys; empty: moving is off
@@ -357,7 +357,18 @@ namespace MacShare
         {
             if (grab == IntPtr.Zero) return;
             if (!IsWindow(grab)) { grab = IntPtr.Zero; return; }
-            SetWindowPos(grab, IntPtr.Zero, x - grabDx, y - grabDy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+            MoveAsync(grab, x - grabDx, y - grabDy);
+        }
+
+        public static bool ConsoleWindow(IntPtr h)
+        {
+            string cls = Text(h, true);
+            return cls == "ConsoleWindowClass" || cls == "CASCADIA_HOSTING_WINDOW_CLASS";
+        }
+
+        public static void MoveAsync(IntPtr h, int x, int y)
+        {
+            SetWindowPos(h, IntPtr.Zero, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
         }
 
         // The left button came up: the grab ends. True: the release is swallowed, as its press was.

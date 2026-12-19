@@ -25,7 +25,7 @@ function fixture(file, processor = false) {
   const context = vm.createContext({
     window: { PlayerI18n: require('./support/player-i18n.js'), sound: api, cam: api, MacShareProtocol: P, CamOut: () => ({ onRotate() {}, push() {} }) },
     document: { querySelector: () => ({}), getElementById: n => { if (!elements.has(n)) elements.set(n, { style: {}, srcObject: null, play: async () => {}, classList: { contains() {} } }); return elements.get(n); }, body: { classList: { contains() {} } } },
-    location: { search: '' }, URLSearchParams, addEventListener() {}, console,
+    location: { search: '' }, URLSearchParams, addEventListener() {}, console, performance,
     navigator: { mediaDevices: { getDisplayMedia: () => capture.promise, getUserMedia: () => capture.promise, addEventListener() {}, enumerateDevices: async () => [] } },
     RTCPeerConnection: Peer, MediaStream: class { constructor(tracks) { this.tracks = tracks; } },
     // shared/sound-outs.js: what plays a received sound (an element per stream, a context per speaker)
@@ -84,7 +84,7 @@ test('camera reconnect ignores tracks and descriptions from the previous peer', 
 });
 test('camera sender releases capture when the camera track ends', async () => {
   const f = fixture('../../shared/camera-send.js'); f.message({ t: 'start' }); let stopped = 0;
-  const track = { stop: () => stopped++ };
+  const track = { getSettings: () => ({}), stop: () => stopped++ };
   f.capture.resolve({ getVideoTracks: () => [track], getTracks: () => [track] }); await tick();
   track.onended(); assert.equal(stopped, 1); assert.equal(f.peers[0].closed, true);
   f.peers[0].offer.resolve({ sdp: '' }); await tick(); assert.equal(f.sent.filter(m => m.t === 'offer').length, 0);
