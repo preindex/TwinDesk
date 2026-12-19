@@ -249,6 +249,7 @@ function setupIpc(ctx) {
     else if (m.do === 'close') c.closeView();
     else if (m.do === 'share') c.setShare(m.on === true);
     else if (m.do === 'device') c.setDevice(m.id);
+    else if (m.do === 'hq' && c.setHq) c.setHq(m.on === true);
     else if (m.do === 'stop') c.stopSending();
     else if (m.do === 'devices') c.listDevices();
     // Camera › Virtual camera (shared/vcam.js).

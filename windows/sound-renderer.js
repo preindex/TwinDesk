@@ -12,8 +12,16 @@ let recv = null; // {pc, session, pending}
 let send = null; // {pc, session, stream, pending}
 let error = '';
 
+// Lossless (PC ↔ PC on a direct link): beside the Opus track the sender opens an unreliable, unordered
+// data channel 'pcm' and, once the receiver says 'lossless', sends the helper's 48 kHz float32 frames over
+// it untouched (≈3 Mb/s) and stops the Opus track. Each message: u32 sequence, then interleaved stereo.
+// Older TwinDesks and the Mac never answer on the channel, so they keep Opus.
+const LOSSLESS_TARGET = 960; // receiver buffer, frames (20 ms)
+const CHUNK = 480; // frames per message (10 ms, 3.8 KB)
+
 function report() {
-  api.state({ receiving: !!(recv && recv.playing), sending: !!(send && send.connected), error, info: outs.info() });
+  api.state({ receiving: !!(recv && recv.playing), sending: !!(send && send.connected), error, info: outs.info(),
+    lossless: { in: !!(recv && recv.lossless), out: !!(send && send.lossless) } });
 }
 
 // Opus at 128 kbps stereo, in an SDP we set as the remote description (the encoder reads it there).
@@ -33,8 +41,9 @@ async function onOffer(m) {
   closeRecv();
   const pc = new RTCPeerConnection(m.ice || { iceServers: [] });
   const me = (recv = { pc, session: m.session, pending: [], playing: false });
+  pc.ondatachannel = (e) => { if (e.channel.label === 'pcm') lossless(me, e.channel); };
   pc.ontrack = (e) => {
-    if (recv !== me) return;
+    if (recv !== me || me.lossless) return;
     outs.play(new MediaStream([e.track]), e.receiver, pc); // the jitter buffer: as small as it can, or Keep speakers in sync's
     me.playing = true;
     report();
@@ -63,8 +72,43 @@ async function onOffer(m) {
   }
 }
 
+// The sender's lossless channel: our own buffer (pcm-lossless-worklet.js) instead of WebRTC's jitter
+// buffer and Opus; then 'lossless' to it, and it stops the Opus track.
+async function lossless(me, dc) {
+  dc.binaryType = 'arraybuffer';
+  try {
+    const actx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+    me.actx = actx;
+    await actx.audioWorklet.addModule('../shared/pcm-lossless-worklet.js');
+    const node = new AudioWorkletNode(actx, 'pcm-lossless', { outputChannelCount: [2], processorOptions: { target: LOSSLESS_TARGET } });
+    const dest = actx.createMediaStreamDestination();
+    dest.channelCount = 2;
+    node.connect(dest);
+    await actx.resume();
+    if (recv !== me) return actx.close().catch(() => {});
+    let last = -1;
+    dc.onmessage = (e) => {
+      if (!(e.data instanceof ArrayBuffer) || e.data.byteLength < 12) return;
+      const seq = new DataView(e.data).getUint32(0);
+      if (last >= 0 && ((seq - last) | 0) <= 0) return; // late (unordered): already played past it
+      last = seq;
+      const f = new Float32Array(e.data, 4);
+      node.port.postMessage(f, [e.data]);
+    };
+    const send = () => dc.send('lossless');
+    if (dc.readyState === 'open') send(); else dc.onopen = send;
+    dc.onclose = () => { if (recv === me) { me.lossless = false; closeRecv(); } };
+    me.lossless = true;
+    outs.play(dest.stream, null, me.pc); // the speakers, volumes and delays as before; no WebRTC buffer to hold
+    me.playing = true;
+    report();
+  } catch (e) {
+    console.error('lossless sound:', e && e.message); // Opus keeps playing
+  }
+}
+
 function closeRecv() {
-  if (recv) recv.pc.close();
+  if (recv) { recv.pc.close(); if (recv.actx) recv.actx.close().catch(() => {}); }
   recv = null;
   outs.stop(true);
   report();
@@ -85,7 +129,7 @@ async function helperSound() {
   return { stream: dest.stream, track: dest.stream.getAudioTracks()[0], actx, player };
 }
 
-async function startSend(session, ice, pcm) {
+async function startSend(session, ice, pcm, allowLossless) {
   stopSend();
   const me = (send = { session, pending: [], connected: false });
   try {
@@ -108,7 +152,22 @@ async function startSend(session, ice, pcm) {
     if (!track) throw new Error('Windows gave no system sound');
     me.stream = stream;
     const pc = (me.pc = new RTCPeerConnection(ice || { iceServers: [] }));
-    pc.addTransceiver(track, { direction: 'sendonly' });
+    const tx = pc.addTransceiver(track, { direction: 'sendonly' });
+    if (allowLossless && pcm && !ice) { // Lossless sound on, the helper's frames, a direct link (not a relay): offer it too
+      const dc = (me.dc = pc.createDataChannel('pcm', { ordered: false, maxRetransmits: 0 }));
+      me.seq = 0;
+      dc.onmessage = (e) => {
+        if (e.data !== 'lossless' || send !== me) return;
+        me.lossless = true;
+        tx.sender.replaceTrack(null).catch(() => {}); // Opus off: nothing but the lossless frames
+        report();
+      };
+      dc.onclose = () => {
+        if (send !== me || !me.lossless) return;
+        me.lossless = false;
+        tx.sender.replaceTrack(track).catch(() => {}); // back to Opus
+      };
+    }
     pc.onicecandidate = (e) => e.candidate && send === me && api.send({ t: T.AUDIO_ICE, dir: 'w2m', session, candidate: e.candidate.toJSON() });
     pc.onconnectionstatechange = () => { if (send === me) { me.connected = pc.connectionState === 'connected'; report(); } };
     const offer = await pc.createOffer();
@@ -167,7 +226,7 @@ api.on((m) => {
     case T.AUDIO_ANSWER: onAnswer(m); break;
     case T.AUDIO_ICE: onIce(m); break;
     case T.AUDIO_STOP: closeRecv(); break;
-    case 'start-send': startSend(m.session, m.ice, m.pcm); break;
+    case 'start-send': startSend(m.session, m.ice, m.pcm, m.lossless); break;
     case 'stop-send': stopSend(); break;
     case 'stop-all': closeRecv(); stopSend(); break;
     case 'volume': outs.volume(m.volume); break;
@@ -175,8 +234,24 @@ api.on((m) => {
   }
 });
 if (api.pcm) api.pcm((buf) => { // the helper's capture (syscapture.js)
-  if (!send || !send.player) return;
+  if (!send) return;
+  if (send.lossless) return sendLossless(send, buf);
+  if (!send.player) return;
   const copy = new Float32Array(new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength >> 2));
   send.player.port.postMessage(copy, [copy.buffer]);
 });
 api.ready();
+
+function sendLossless(me, buf) {
+  const dc = me.dc;
+  if (!dc || dc.readyState !== 'open') return;
+  if (dc.bufferedAmount > 256 * 1024) return; // the link can't keep up: drop rather than fall behind
+  const all = new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength >> 2);
+  for (let i = 0; i < all.length; i += CHUNK * 2) {
+    const part = all.subarray(i, Math.min(all.length, i + CHUNK * 2));
+    const out = new ArrayBuffer(4 + part.byteLength);
+    new DataView(out).setUint32(0, me.seq++ >>> 0);
+    new Float32Array(out, 4).set(part);
+    dc.send(out);
+  }
+}

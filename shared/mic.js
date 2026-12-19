@@ -82,6 +82,8 @@ class Mic {
       if (!this._ours(e) || !s) return;
       const list = (v) => (Array.isArray(v) ? v.slice(0, 40).map((d) => ({ id: String(d.id || '').slice(0, 200), label: String(d.label || '').slice(0, 200) })) : []);
       Object.assign(this.status, { sending: !!s.sending, receiving: !!s.receiving, error: String(s.error || '').slice(0, 300), into: String(s.into || '').slice(0, 200), outError: String(s.outError || '').slice(0, 300), inputs: list(s.inputs), outputs: list(s.outputs) });
+      const ll = s.lossless ? `${s.lossless.in ? 'in' : '-'}/${s.lossless.out ? 'out' : '-'}` : '';
+      if (ll && ll !== this.saidLossless) console.log('[mic] lossless', (this.saidLossless = ll)); // in: the other's, here; out: ours, there
       this._syncMicSticky();
       this.onChange();
     };
@@ -111,13 +113,13 @@ class Mic {
     if ((c.micSend || c.micReceive) && (!this.win || this.win.isDestroyed())) this._create(); // on: the pickers list the devices
     else this._toWin({ t: 'devices', input: c.micDevice || '', output: c.micOut || '', virtual: this.platform === 'linux' ? 'TwinDesk Microphone' : '' });
     const want = this.tx.connected() && c.micSend && this.peerAccepts;
-    if (want && this.sending && this.sending.device !== (c.micDevice || '')) this._stopSend(true); // a new microphone: start again
+    if (want && this.sending && (this.sending.device !== (c.micDevice || '') || this.sending.lossless !== !!c.micLossless)) this._stopSend(true); // a new microphone, or Lossless switched: start again
     if (want && !this.sending) {
       if (this.askMic && !(await this.askMic())) {
         this.status.error = 'Allow TwinDesk to use the microphone (System Settings › Privacy & Security › Microphone)';
       } else if (!this.sending && this.tx.connected() && this.cfg().micSend && this.peerAccepts) {
-        this.sending = { session: ++this.counter, device: c.micDevice || '' };
-        this._toWin({ t: 'start-send', session: this.sending.session, device: c.micDevice || '', ice: this.tx.ice() });
+        this.sending = { session: ++this.counter, device: c.micDevice || '', lossless: !!c.micLossless };
+        this._toWin({ t: 'start-send', session: this.sending.session, device: c.micDevice || '', ice: this.tx.ice(), lossless: !!c.micLossless });
       }
     } else if (!want && this.sending) this._stopSend(true);
     if (!c.micSend && !c.micReceive) this._close(); // both off: the window goes (no memory kept for it)

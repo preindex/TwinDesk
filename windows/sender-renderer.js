@@ -128,7 +128,8 @@ async function start(m) {
     const pc = (me.pc = new RTCPeerConnection(m.ice || { iceServers: [] }));
     const tr = pc.addTransceiver(track, { direction: 'sendonly', streams: [stream] });
     const audio = stream.getAudioTracks()[0];
-    if (audio) pc.addTransceiver(audio, { direction: 'sendonly', streams: [stream] });
+    const atx = audio ? pc.addTransceiver(audio, { direction: 'sendonly', streams: [stream] }) : null;
+    if (audio && m.lossless && !m.ice) losslessSound(me, pc, atx, audio); // Audio › Lossless sound, on a direct link
     // H.265 when both have it (shared/screencodec.js), then H.264 High, Main, Baseline: better quality per
     // bit, in hardware. Everything else stays as a fallback.
     tr.setCodecPreferences(window.TwinDeskScreenCodec.order(RTCRtpSender.getCapabilities('video').codecs, m.codec)); // the Encoder setting
@@ -267,10 +268,59 @@ function onIce(m) {
   else if (me.pc) me.pc.addIceCandidate(m.candidate).catch(() => {});
 }
 
+// Lossless sound beside the screen (as sound-renderer.js): an unordered data channel 'pcm' offered with
+// the session; when the viewer answers 'lossless', the loopback's samples go over it as 48 kHz float32
+// (u32 sequence, then interleaved stereo, 10 ms a message) and the Opus track stops. A viewer that
+// never answers keeps Opus.
+function losslessSound(me, pc, atx, audio) {
+  if (typeof MediaStreamTrackProcessor === 'undefined') return;
+  const dc = pc.createDataChannel('pcm', { ordered: false, maxRetransmits: 0 });
+  let seq = 0;
+  dc.onmessage = async (e) => {
+    if (e.data !== 'lossless' || !alive(me) || me.pcmReader) return;
+    const src = audio.clone();
+    const reader = (me.pcmReader = new MediaStreamTrackProcessor({ track: src }).readable.getReader());
+    me.pcmTrack = src;
+    atx.sender.replaceTrack(null).catch(() => {});
+    api.log('screen sound: lossless');
+    const pend = [];
+    try {
+      for (;;) {
+        const { value: ad, done } = await reader.read();
+        if (done || !alive(me)) break;
+        if (ad.sampleRate !== 48000) { ad.close(); continue; } // not what the viewer plays: nothing
+        const n = ad.numberOfFrames, ch = ad.numberOfChannels;
+        const L = new Float32Array(n), R = new Float32Array(n);
+        ad.copyTo(L, { planeIndex: 0, format: 'f32-planar' });
+        if (ch > 1) ad.copyTo(R, { planeIndex: 1, format: 'f32-planar' }); else R.set(L);
+        ad.close();
+        for (let i = 0; i < n; i++) pend.push(L[i], R[i]);
+        while (pend.length >= 960) { // 480 frames
+          const part = pend.splice(0, 960);
+          if (dc.readyState !== 'open' || dc.bufferedAmount > 256 * 1024) continue;
+          const out = new ArrayBuffer(4 + 960 * 4);
+          new DataView(out).setUint32(0, seq++ >>> 0);
+          new Float32Array(out, 4).set(part);
+          dc.send(out);
+        }
+      }
+    } catch (_) { /* stopped */ }
+  };
+  dc.onclose = () => {
+    if (!me.pcmReader || !alive(me)) return;
+    me.pcmReader.cancel().catch(() => {});
+    me.pcmReader = null;
+    if (me.pcmTrack) me.pcmTrack.stop();
+    atx.sender.replaceTrack(audio).catch(() => {}); // back to Opus
+  };
+}
+
 function stop(session) {
   const me = sessions.get(session);
   if (!me) return;
   sessions.delete(session);
+  if (me.pcmReader) me.pcmReader.cancel().catch(() => {});
+  if (me.pcmTrack) me.pcmTrack.stop();
   clearInterval(me.statsTimer);
   if (me.pc) me.pc.close();
   if (me.writer) me.writer.abort().catch(() => {});

@@ -67,6 +67,8 @@ class Sound {
     ipcMain.on('sound-state', (e, s) => {
       if (!this.win || e.sender !== this.win.webContents || !s) return;
       const next = { receiving: !!s.receiving, sending: !!s.sending, error: String(s.error || '') };
+      const ll = s.lossless ? `${s.lossless.in ? 'in' : '-'}/${s.lossless.out ? 'out' : '-'}` : '';
+      if (ll && ll !== this.saidLossless) this._log('lossless with', this._who(), (this.saidLossless = ll));
       const started = next.receiving && !this.status.receiving;
       if (next.receiving !== this.status.receiving || next.sending !== this.status.sending || next.error !== this.status.error) {
         this._log('state with', this._who(), 'receiving', next.receiving, 'sending', next.sending, next.error ? 'error ' + next.error : '');
@@ -130,15 +132,16 @@ class Sound {
     if (line !== this.lastApply) this._log((this.lastApply = line));
     syscap.setMute(!!this.cfg.muteLocal); // the helper's capture: the speakers muted while it runs
     if (want && this.sending && !this.sending.pcm && this.sending.muteLocal !== this.cfg.muteLocal) this._stopSend(true); // Chromium's capture: restart with the new mute
+    if (want && this.sending && this.sending.lossless !== !!this.cfg.lossless) this._stopSend(true); // Lossless sound switched: a new session
     if (want && !this.sending) {
       // The helper's capture leaves TwinDesk's own playback out (no loop when sound goes both ways);
       // where Windows can't, Chromium's loopback as before.
-      const me = (this.sending = { session: ++this.session, muteLocal: this.cfg.muteLocal, pcm: false });
+      const me = (this.sending = { session: ++this.session, muteLocal: this.cfg.muteLocal, pcm: false, lossless: !!this.cfg.lossless });
       this._toWin({ t: 'prepare' });
       syscap.acquire(this.capName, this.win.webContents).then((pcm) => {
         if (this.sending !== me) { if (pcm) syscap.release(this.capName); return; }
         me.pcm = pcm;
-        this._toWin({ t: 'start-send', session: me.session, ice: this._ice(), pcm });
+        this._toWin({ t: 'start-send', session: me.session, ice: this._ice(), pcm, lossless: !!this.cfg.lossless });
       });
     } else if (!want && this.sending) this._stopSend(true);
     // Keep speakers in sync: said to it while we send, again when it changes.

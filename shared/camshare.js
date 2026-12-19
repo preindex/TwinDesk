@@ -106,6 +106,12 @@ class CamShare {
     this.onChange();
   }
 
+  setHq(on) { // Camera › High quality: from the next time it starts
+    this.cfg().hq = !!on;
+    this.save();
+    this.onChange();
+  }
+
   setDevice(id) {
     this.cfg().device = typeof id === 'string' ? id.slice(0, 200) : '';
     this.save();
@@ -123,7 +129,7 @@ class CamShare {
     if (!this.share || (this.current && !this.allows(this.current()))) return this.link.send({ t: T.CAM_STATE, status: 'refused' }); // current(): the device on the link (Multi-device)
     if (this.link.ble()) return this.link.send({ t: T.CAM_STATE, status: 'failed', error: 'needs Wi-Fi or a cable: not through Bluetooth' });
     this._stopSending(false);
-    this._toSender({ t: 'start', deviceId: this.cfg().device || '' }, true);
+    this._toSender({ t: 'start', deviceId: this.cfg().device || '', hq: this.cfg().hq === true }, true);
     this.sender.status = 'starting';
     this.link.send({ t: T.CAM_STATE, status: 'starting' });
     this.popup('driven', `${this.peerName()} is viewing this computer’s camera`, { key: '{name} is viewing this computer’s camera', vars: { name: this.peerName() } });
@@ -152,6 +158,8 @@ class CamShare {
     } else if (m.t === 'devices' && Array.isArray(m.list)) {
       this.devices = m.list.slice(0, 20).map((d, i) => ({ id: String(d.id || '').slice(0, 200), label: String(d.label || '').slice(0, 100) || `Camera ${i + 1}` }));
       this.onChange();
+    } else if (m.t === 'info') {
+      console.log('[camera]', String(m.text || '').slice(0, 200)); // what the camera and the encoder give (camera-send.js)
     } else if (!s.status) {
       // stopped meanwhile
     } else if (m.t === 'offer' && typeof m.sdp === 'string') {
@@ -281,6 +289,7 @@ class CamShare {
       share: this.share,
       shareTo: Array.isArray(this.cfg().shareTo) ? this.cfg().shareTo : 'all', // Multi-device: who may see it
       device: this.cfg().device || '',
+      hq: this.cfg().hq === true, // High quality (setHq)
       devices: this.devices,
       peerShares: this.peerShares,
       sending: !!(this.sender && this.sender.status), // the other computer is viewing ours

@@ -87,6 +87,7 @@ function closePc() {
   lastSum = null;
   video.srcObject = null;
   audio.srcObject = null;
+  if (pcmCtx) { pcmCtx.close().catch(() => {}); pcmCtx = null; }
   showFrameGen();
 }
 
@@ -97,6 +98,40 @@ function applyAudio() {
 }
 api.onAudio((a) => { audioCfg = a; applyAudio(); });
 
+// The sender's lossless sound (windows/sender-renderer.js losslessSound): 48 kHz float32 through our own
+// buffer (pcm-lossless-worklet.js) into the same <audio>, so its mute and volume still apply.
+let pcmCtx = null;
+async function losslessSound(my, dc) {
+  dc.binaryType = 'arraybuffer';
+  try {
+    const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+    await ctx.audioWorklet.addModule('../shared/pcm-lossless-worklet.js');
+    const node = new AudioWorkletNode(ctx, 'pcm-lossless', { outputChannelCount: [2], processorOptions: { target: 960 } });
+    const dest = ctx.createMediaStreamDestination();
+    dest.channelCount = 2;
+    node.connect(dest);
+    await ctx.resume();
+    if (my !== pc) return ctx.close().catch(() => {});
+    if (pcmCtx) pcmCtx.close().catch(() => {});
+    pcmCtx = ctx;
+    let last = -1;
+    dc.onmessage = (e) => {
+      if (!(e.data instanceof ArrayBuffer) || e.data.byteLength < 12) return;
+      const seq = new DataView(e.data).getUint32(0);
+      if (last >= 0 && ((seq - last) | 0) <= 0) return;
+      last = seq;
+      node.port.postMessage(new Float32Array(e.data, 4), [e.data]);
+    };
+    my.lossless = true;
+    audio.srcObject = dest.stream;
+    applyAudio();
+    const say = () => dc.send('lossless');
+    if (dc.readyState === 'open') say(); else dc.onopen = say;
+  } catch (err) {
+    console.warn('[monitor] lossless sound:', err && err.message); // Opus keeps playing
+  }
+}
+
 async function onOffer(msg) {
   closePc();
   const my = (pc = new RTCPeerConnection({ iceServers: [] }));
@@ -104,11 +139,13 @@ async function onOffer(msg) {
   const queue = (pending = []);
   setOverlay(streamName ? 'Connecting to {name}…' : 'Connecting to the other computer…', { name: streamName });
 
+  my.ondatachannel = (e) => { if (e.channel.label === 'pcm' && my === pc) losslessSound(my, e.channel); };
   my.ontrack = (e) => {
     if (my !== pc) return;
     if (e.track.kind === 'video') pace(e.receiver);
     else if ('jitterBufferTarget' in e.receiver) e.receiver.jitterBufferTarget = 0; // sound: lowest latency
     if (e.track.kind === 'audio') { // the Mac's sound, played next to the muted video
+      if (my.lossless) return; // its lossless channel plays instead
       audio.srcObject = new MediaStream([e.track]);
       applyAudio();
       return;

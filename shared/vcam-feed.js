@@ -3,14 +3,14 @@
 // on from each picture (a VideoFrame, a video or a canvas), turned as Camera › Rotate says:
 //   - the Camera tab's picture: a small JPEG about 12 times a second ('vcam:preview');
 //   - while Virtual camera is on, the virtual camera's frames (shared/vcam.js): fitted into
-//     1280×720 with black bars and turned into NV12 on the GPU (WebGL2: one pass writes the Y rows,
+//     1920×1080 with black bars and turned into NV12 on the GPU (WebGL2: one pass writes the Y rows,
 //     then the interleaved U/V rows, four bytes a pixel), at most 30 a second. BT.601, limited range.
 // Main says what to do ('vcam:set' {vcam, rotate, mirror}) after the window's hello.
 // window.CamOut() → {push(source, width, height), onRotate(fn)}; window.camout is the preload's bridge.
 'use strict';
 
 (() => {
-  const W = 1280, H = 720, FPS = 30, PREVIEW_MS = 80, PREVIEW_W = 480;
+  const W = 1920, H = 1080, FPS = 30, PREVIEW_MS = 80, PREVIEW_W = 480;
 
   const VS = `#version 300 es
   void main() {
@@ -138,11 +138,16 @@
           lastFrame = now;
           toVcam(source, sw, sh, rotate, mirror);
         }
-        if (!previewing && now - lastPreview >= PREVIEW_MS) {
+        // A big stream (Camera › High quality on the sender: 1080p and up): a sharp picture on the page,
+        // 1280 wide, JPEG 0.92, ~30 a second; else the small one.
+        const big = Math.max(sw, sh) >= 1920;
+        if (!previewing && now - lastPreview >= (big ? 33 : PREVIEW_MS)) {
           lastPreview = now;
           const side = rotate % 180 !== 0;
           const tw = side ? sh : sw, th = side ? sw : sh;
-          const pw = PREVIEW_W, ph = Math.max(2, Math.round(PREVIEW_W * th / tw));
+          const pw = big ? Math.min(1280, tw) : PREVIEW_W;
+          if (preview.width !== pw) preview.width = pw;
+          const ph = Math.max(2, Math.round(pw * th / tw));
           if (preview.height !== ph) preview.height = ph;
           pctx.setTransform(mirror ? -1 : 1, 0, 0, 1, pw / 2, ph / 2); // mirrored: after the turn, as the virtual camera
           pctx.rotate((rotate * Math.PI) / 180);
@@ -153,7 +158,7 @@
             return;
           }
           previewing = true;
-          preview.convertToBlob({ type: 'image/jpeg', quality: 0.7 })
+          preview.convertToBlob({ type: 'image/jpeg', quality: big ? 0.92 : 0.7 })
             .then((b) => b.arrayBuffer())
             .then((buf) => bridge.preview(buf))
             .catch(() => {})

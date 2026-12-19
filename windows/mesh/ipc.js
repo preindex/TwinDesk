@@ -439,6 +439,7 @@ function setupIpc(ctx) {
     else if (m.do === 'close') c.closeView();
     else if (m.do === 'share') c.setShare(m.on === true);
     else if (m.do === 'device') c.setDevice(m.id);
+    else if (m.do === 'hq' && c.setHq) c.setHq(m.on === true);
     else if (m.do === 'shareTo') c.setShareTo(m.to); // who may see it: 'all' or [ids]
     else if (m.do === 'stop') c.stopSending(typeof m.id === 'string' ? m.id : undefined); // one computer viewing it, or all
     else if (m.do === 'devices') c.listDevices();

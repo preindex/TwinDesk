@@ -135,6 +135,7 @@ class CamMulti {
   }
 
   setDevice(id) { this.local.cam.setDevice(id); }
+  setHq(on) { this.local.cam.setHq(on); } // Camera › High quality: the same settings.camera every edge reads
   listDevices() { this.local.cam.listDevices(); }
 
   // Stop: every computer viewing it, or one.

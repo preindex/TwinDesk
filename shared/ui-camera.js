@@ -190,7 +190,9 @@
       // Multi-device: each computer viewing it now, each with its own Stop.
       const liveBox = UI.el('div');
       let liveKey = '';
-      const ourCard = UI.card(tr('Camera on {me}'), [shareRow, deviceRow, liveRow, liveBox]);
+      const hq = UI.switch((v) => cam({ do: 'hq', on: v }), { label: tr('High quality') });
+      const hqRow = UI.row(tr('High quality'), tr('Up to 4K at 80 Mbps instead of 720p at 4. For wired networks; from the next time it starts'), [hq]);
+      const ourCard = UI.card(tr('Camera on {me}'), [shareRow, deviceRow, hqRow, liveRow, liveBox]);
 
       const note = UI.note('info', '');
       note.setAttribute('data-literal', '');
@@ -313,6 +315,7 @@
           device.options([{ value: '', label: tr('The default camera') }, ...(c.devices || []).map((d) => ({ value: d.id, label: d.label }))]);
           device.set(c.device || '');
           deviceRow.hidden = !c.share;
+          hq.set(c.hq === true);
           liveRow.hidden = meshOn || !c.sending;
           const viewers = meshOn ? c.sendingTo || [] : [];
           const lk = JSON.stringify(viewers);

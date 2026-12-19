@@ -169,12 +169,14 @@ function normalize(s) {
       virtual: bool((s.camera || {}).virtual, false),
       rotate: [0, 90, 180, 270].includes((s.camera || {}).rotate) ? s.camera.rotate : 0,
       device: typeof (s.camera || {}).device === 'string' ? s.camera.device.slice(0, 200) : '',
+      hq: bool((s.camera || {}).hq, false), // High quality: up to 4K at 80 Mb/s instead of 720p at 4 (shared/camera-send.js)
     },
     audio: {
       receive: bool(audio.receive, false), // play the Mac's sound here (audio.policy W→M)
       volume: Math.round(num(audio.volume, 1, 0, 1) * 100) / 100,
       send: bool(audio.send, false), // send this PC's sound to the Mac (dir w2m)
       muteLocal: bool(audio.muteLocal, false), // silence this PC while sending
+      lossless: bool(audio.lossless, false), // Lossless sound: uncompressed to another PC on a direct link (sound-renderer.js), off until turned on
       routes: normRoutes(audio.routes), // the mixer: each sender's sound on which of our speakers, how loud (shared/sound-route.js)
       buffer: require('../shared/sound-route.js').normBuffer(audio.buffer), // Sound buffer, ms: 0 (lowest delay), 100 or 250
       sync: bool(audio.sync, false), // Keep speakers in sync: our sound held to one delay on every receiver
@@ -192,6 +194,7 @@ function normalize(s) {
       // off until turned on; micDevice: the microphone sent, micOut: where the other's plays ('' = found)
       micSend: bool(audio.micSend, false),
       micReceive: bool(audio.micReceive, false),
+      micLossless: bool(audio.micLossless, false), // Lossless microphone: uncompressed, no echo cancellation, noise suppression or gain (mic-renderer.js)
       micDevice: typeof audio.micDevice === 'string' ? audio.micDevice.slice(0, 200) : '',
       micOut: typeof audio.micOut === 'string' ? audio.micOut.slice(0, 200) : '',
       // Multi-device: a live microphone follows the computer in use (micFollow), after micFollowMs there
@@ -237,7 +240,7 @@ function normalize(s) {
     },
     pcScreen: { // Display › PC → Mac; Off/Mirror/Extend itself is never saved
       monitor: typeof pcs.monitor === 'string' ? pcs.monitor : '', // Electron display id for Mirror ('' = main)
-      mbps: [10, 20, 30, 50, 80].includes(pcs.mbps) ? pcs.mbps : 30, // same presets as the Mac
+      mbps: [10, 20, 30, 50, 80, 150, 300].includes(pcs.mbps) ? pcs.mbps : 30, // the Mac's presets, and two for fast wired networks
       maxHeight: [0, 1080, 1440, 2160, 'extend'].includes(pcs.maxHeight) ? pcs.maxHeight : 1080, // 0 = full pixels; 'extend' follows Size
       fps: [0, 30, 60].includes(pcs.fps) ? pcs.fps : 0, // frame rate cap (0 = the display's refresh rate)
       extendSize: extendSizeOf(pcs.extendSize), // the virtual monitor
