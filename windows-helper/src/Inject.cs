@@ -103,6 +103,7 @@ namespace MacShare
             if (p.X != cur.x || p.Y != cur.y)
             {
                 MoveTo(p.X, p.Y);
+                if (captionWindow != IntPtr.Zero) MoveCaption(p.X, p.Y);
                 WatchStuck(cur);
                 CursorShow.Check(); // #329: Windows showing no pointer for the other computer's mouse
             }
@@ -130,7 +131,7 @@ namespace MacShare
         }
 
         // Main froze with a button we pressed for the other computer still down (#312): a press on our own
-        // app's title bar (a drag, or a caption button OnOwnCaptionButton missed) or borders runs Windows'
+        // app's title bar (a drag, or a caption button HoldCaption missed) or borders runs Windows'
         // modal loop on main's thread, the thread that has to bring us the release, so nothing came until
         // this computer's own mouse moved. Main says it's alive with `keepalive {driven}` while it's driven;
         // with no word from it for SilentMs and a button down, the button is let go here and the loop ends.
@@ -155,8 +156,9 @@ namespace MacShare
             int quiet = unchecked(Environment.TickCount - heard);
             if (quiet < SilentMs) return;
             List<int> down = new List<int>();
-            foreach (int b in heldButtons) if (!(b == 0 && captionHeld)) down.Add(b); // a held-back caption click was never pressed
+            foreach (int b in heldButtons) if (!(b == 0 && captionHeld && captionWindow == IntPtr.Zero)) down.Add(b);
             if (down.Count == 0) return;
+            if (captionWindow != IntPtr.Zero) captionMoved = true; // cancel without replaying a click
             foreach (int b in down) Button(b, false);
             if (LetGo != null) LetGo(down, quiet);
         }
@@ -208,7 +210,8 @@ namespace MacShare
                 case 4: flags = down ? Native.MOUSEEVENTF_XDOWN : Native.MOUSEEVENTF_XUP; data = Native.XBUTTON2; break;
                 default: return;
             }
-            if (b == 0 && down && OnOwnCaptionButton())
+            if (b == 0 && down && captionHeld) return;
+            if (b == 0 && down && HoldCaption())
             {
                 // Held back until the release (#209): Windows' caption-button loop would stall our app's
                 // main thread, which is the one that has to bring us that release.
@@ -221,6 +224,11 @@ namespace MacShare
             {
                 captionHeld = false;
                 heldButtons.Remove(b);
+                if (captionWindow != IntPtr.Zero)
+                {
+                    captionWindow = IntPtr.Zero;
+                    if (captionMoved) return; // no injected down, so no up either
+                }
                 Native.POINT now;
                 Native.GetCursorPos(out now);
                 bool moved = now.x != heldCaption.x || now.y != heldCaption.y;
@@ -248,6 +256,40 @@ namespace MacShare
             if (selfElevated == 1) return;
             Native.POINT p;
             if (Native.GetCursorPos(out p) && Elevated(WindowFromPoint(p))) Stuck();
+        }
+
+        // An injected title-bar press can block the target UI before WM_ENTERSIZEMOVE.
+        // Move restored windows asynchronously. Below the drag threshold replay a click
+        // on release, preserving the normal double-click handling.
+        IntPtr captionWindow;
+        uint captionPid;
+        RECT captionBounds;
+        bool captionMoved;
+        int lastDragLog;
+
+        void MoveCaption(int x, int y)
+        {
+            int dx = x - heldCaption.x, dy = y - heldCaption.y;
+            if (!captionMoved && Math.Abs(dx) < Native.GetSystemMetrics(68 /* SM_CXDRAG */)
+                && Math.Abs(dy) < Native.GetSystemMetrics(69 /* SM_CYDRAG */)) return;
+            uint pid;
+            if (GetWindowThreadProcessId(captionWindow, out pid) == 0 || pid != captionPid)
+            {
+                captionMoved = true; // discard the release if the window disappeared
+                return;
+            }
+            if (!captionMoved)
+            {
+                AppWindows.SetForegroundWindow(captionWindow);
+                int now = Environment.TickCount;
+                if (lastDragLog == 0 || unchecked(now - lastDragLog) >= 1000)
+                {
+                    lastDragLog = now;
+                    Console.Error.WriteLine("[caption] async drag " + (IsTwinDesk(pid) ? "TwinDesk" : "console"));
+                }
+            }
+            captionMoved = true;
+            AppWindows.MoveAsync(captionWindow, captionBounds.left + dx, captionBounds.top + dy);
         }
 
         bool captionHeld;
@@ -298,13 +340,12 @@ namespace MacShare
         [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT value, int size);
         [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
 
-        // The pointer is on the minimize, maximize, close or help button of one of TwinDesk's own windows.
+        // Hold a remote title-bar press or a TwinDesk caption button until we know its outcome.
         // The buttons' bounds come from DWM (DWMWA_CAPTION_BUTTON_BOUNDS), which doesn't ask our app's main
         // thread: WM_NCHITTEST does, and a main busy for its 100 ms missed the button (#209: minimize froze
         // AMXLPDL for 3-5 s, until WatchSilence let go). WM_NCHITTEST stays for a window DWM has no bounds
-        // for. Every left press on TwinDesk's own window is logged with what was found, as long as that
-        // is still being checked on a real machine.
-        static bool OnOwnCaptionButton()
+        // for.
+        bool HoldCaption()
         {
             Native.POINT p;
             if (!Native.GetCursorPos(out p)) return false;
@@ -314,23 +355,30 @@ namespace MacShare
             if (root == IntPtr.Zero) root = h;
             uint pid;
             GetWindowThreadProcessId(root, out pid);
-            if (!IsTwinDesk(pid)) return false;
+            bool own = IsTwinDesk(pid);
+            if (!own && !AppWindows.ConsoleWindow(root)) return false;
             RECT win, btn;
-            if (GetWindowRect(root, out win) && DwmGetWindowAttribute(root, 5 /* DWMWA_CAPTION_BUTTON_BOUNDS */, out btn, Marshal.SizeOf(typeof(RECT))) == 0 && btn.right > btn.left)
+            if (own && GetWindowRect(root, out win) && DwmGetWindowAttribute(root, 5 /* DWMWA_CAPTION_BUTTON_BOUNDS */, out btn, Marshal.SizeOf(typeof(RECT))) == 0 && btn.right > btn.left)
             {
                 bool on = p.x >= win.left + btn.left && p.x < win.left + btn.right && p.y >= win.top + btn.top && p.y < win.top + btn.bottom;
-                Console.Error.WriteLine("[caption] left press on TwinDesk's window at " + p.x + "," + p.y + ": buttons " + (win.left + btn.left) + "," + (win.top + btn.top) + "-" + (win.left + btn.right) + "," + (win.top + btn.bottom) + (on ? ", on them: held until the release" : ", not on them"));
                 if (on) return true;
             }
             IntPtr hit;
             IntPtr l = new IntPtr(((p.y & 0xFFFF) << 16) | (p.x & 0xFFFF));
-            if (SendMessageTimeout(root, 0x84 /* WM_NCHITTEST */, IntPtr.Zero, l, 2 /* SMTO_ABORTIFHUNG */, 100, out hit) == IntPtr.Zero)
+            if (SendMessageTimeout(root, 0x84 /* WM_NCHITTEST */, IntPtr.Zero, l, 2 /* SMTO_ABORTIFHUNG */, own ? 100u : 20u, out hit) == IntPtr.Zero)
             {
-                Console.Error.WriteLine("[caption] left press on TwinDesk's window at " + p.x + "," + p.y + ": its hit test didn't answer in 100 ms");
+                if (own) Console.Error.WriteLine("[caption] TwinDesk hit test timed out");
                 return false;
             }
             int ht = (int)hit.ToInt64();
-            Console.Error.WriteLine("[caption] left press on TwinDesk's window at " + p.x + "," + p.y + ": hit test " + ht);
+            if (ht == 2 /* HTCAPTION */ && !AppWindows.IsZoomed(root) && GetWindowRect(root, out captionBounds))
+            {
+                captionWindow = root;
+                captionPid = pid;
+                captionMoved = false;
+                return true;
+            }
+            if (!own) return false;
             return ht == 8 || ht == 9 || ht == 20 || ht == 21; // HTMINBUTTON, HTMAXBUTTON, HTCLOSE, HTHELP
         }
 
@@ -512,7 +560,7 @@ namespace MacShare
             heldScans.Clear();
             tapDown.Clear();
             modsOnly = swallowSpace = false;
-            if (captionHeld) { captionHeld = false; heldButtons.Remove(0); } // never pressed here: nothing to release
+            if (captionHeld) { captionWindow = IntPtr.Zero; captionHeld = false; heldButtons.Remove(0); } // never pressed here: nothing to release
             foreach (int b in new List<int>(heldButtons)) Button(b, false);
             heldButtons.Clear();
             wheelRem = hwheelRem = 0;
