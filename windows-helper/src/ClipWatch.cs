@@ -1,7 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // A "clipboard" event whenever anything is copied (WM_CLIPBOARDUPDATE on a message-only window),
 // pictures included: windows/clip.js then looks at the clipboard once instead of reading a picture
-// every time it polls. {seq}: Windows' clipboard sequence number.
+// every time it polls. The sequence and owner distinguish a new copy from a TwinDesk write.
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
@@ -17,6 +17,10 @@ namespace MacShare
         [DllImport("user32.dll", SetLastError = true)] static extern bool AddClipboardFormatListener(IntPtr hwnd);
         [DllImport("user32.dll", SetLastError = true)] static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
         [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+        [DllImport("user32.dll")] static extern IntPtr GetClipboardOwner();
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+
+        public static uint Sequence() { return GetClipboardSequenceNumber(); }
 
         readonly Action<Dictionary<string, object>> emit;
 
@@ -27,7 +31,11 @@ namespace MacShare
             CreateParams cp = new CreateParams();
             cp.Parent = HWND_MESSAGE;
             CreateHandle(cp);
-            AddClipboardFormatListener(Handle);
+            if (!AddClipboardFormatListener(Handle))
+            {
+                DestroyHandle();
+                throw new InvalidOperationException("Could not listen for clipboard updates");
+            }
         }
 
         public void Stop()
@@ -43,7 +51,11 @@ namespace MacShare
             {
                 Dictionary<string, object> e = new Dictionary<string, object>();
                 e["event"] = "clipboard";
-                e["seq"] = (double)GetClipboardSequenceNumber();
+                uint seq = Sequence(), ownerPid = 0;
+                IntPtr owner = GetClipboardOwner();
+                if (owner != IntPtr.Zero) GetWindowThreadProcessId(owner, out ownerPid);
+                e["seq"] = (double)seq;
+                if (seq == Sequence()) e["ownerPid"] = (double)ownerPid;
                 emit(e);
             }
             base.WndProc(ref m);

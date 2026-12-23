@@ -62,6 +62,9 @@ class Clip {
     this.formats = ''; // the clipboard's formats at the last poll: a picture is looked at when they change
     this.watched = false; // the helper says when anything is copied (useHelper: Windows' ClipWatch.cs)
     this.copied = false; // … and it did since the last poll
+    this.clipboardSequence = null;
+    this.pendingCopy = null;
+    this.helper = null;
     this.ticks = 0;
     const sess = (id) => (opts.session ? opts.session(id) : null);
     this.images = new MeshClipImages({
@@ -108,7 +111,10 @@ class Clip {
     });
     bus.onPeer('closed', (id) => {
       this.images.reset(id);
-      if (!this._othersConnected(id)) this._stopPoll();
+      if (!this._othersConnected(id)) {
+        this.pendingCopy = null;
+        this._stopPoll();
+      }
       this.onChange();
     });
   }
@@ -140,14 +146,24 @@ class Clip {
   // Windows' helper says when anything is copied (pictures too: ClipWatch.cs), so a picture copied
   // after another one, whose formats are the same, still goes. Without it the poll looks now and then.
   useHelper(helper) {
-    helper.on('exit', () => { this.watched = false; });
+    this.helper = helper;
+    helper.on('exit', () => {
+      this.watched = false;
+      this.clipboardSequence = null;
+      this.pendingCopy = null;
+    });
     // Its watch is up from the start (ready says so): no picture re-read on a timer until the first copy.
     // That re-read (every 3 s, all on the main thread) held it 26 s at a start with a big picture copied.
     helper.on('ready', (m) => { if (m && m.clipWatch === true) this.watched = true; });
-    helper.on('event', (name) => {
+    helper.on('event', (name, event) => {
       if (name !== 'clipboard') return;
       this.watched = true;
       this.copied = true;
+      if (!event || !event.seq || event.seq === this.clipboardSequence) return;
+      this.clipboardSequence = event.seq;
+      // A known external writer can recopy identical text. TwinDesk's own incoming writes
+      // still use text deduplication, so they can't bounce back to the sender.
+      this.pendingCopy = event.ownerPid > 0 && event.ownerPid !== process.pid && this._anySend() ? { seq: event.seq } : null;
     });
   }
 
@@ -194,6 +210,7 @@ class Clip {
   _startPoll() {
     if (this.poll) return;
     // New copies only: what is already on the clipboard when instant mode starts stays here.
+    this.pendingCopy = null;
     this._readText().then((t) => { this.seen = t; });
     this.poll = setInterval(() => { this.pollOnce(); }, POLL_MS);
   }
@@ -219,9 +236,10 @@ class Clip {
       picture = list.some((x) => /^image\//.test(x)) && (copied || f !== this.formats || (this.images.canSend && !this.watched && ++this.ticks % IMAGE_POLL_EVERY === 0));
       this.formats = f;
     }
-    if (t === this.seen && !picture) return;
+    const previousText = this.seen;
+    if (t === previousText && !picture && !this.pendingCopy) return;
     this.seen = t;
-    await this.sendIfChanged('instant');
+    await this.sendIfChanged('instant', previousText);
   }
 
   destroy() {
@@ -276,33 +294,49 @@ class Clip {
   // received. An answer to clip.request is the same thing: a copy, published to every device that
   // accepts it (the requester included). A targeted, unstamped answer would collide with this
   // device's pool sequence numbers at the receiver, so there is none.
-  async sendIfChanged(why) {
+  async sendIfChanged(why, previousText) {
     const c = this.cfg;
     if (!this._anySend()) return;
     if (!this.peerAccepts) return this._skip("{name} doesn't accept {me}’s clipboard");
+    const copy = this.pendingCopy;
+    const markHandled = () => { if (this.pendingCopy === copy) this.pendingCopy = null; };
     // Read together: one await before the checks below, so no other copy or clip runs in between.
     const [text, concealed] = await Promise.all([this._readText(), c.skipConcealed && isConcealed(this.clipboard)]);
-    if (require('../../shared/otp.js').isQuiet(text)) { this.lastSync.sent = text; return; } // a code copied by itself (Notifications): kept here only
-    if (text !== this.lastSync.sent && text !== this.lastSync.received && (await this._fromSkippedApp(c))) {
+    const repeat = !!text && (text === previousText || text === this.lastSync.sent || text === this.lastSync.received);
+    if (repeat && (!copy || this.pendingCopy !== copy)) return;
+    if (require('../../shared/otp.js').isQuiet(text)) { markHandled(); this.lastSync.sent = text; return; } // a code copied by itself (Notifications): kept here only
+    if (await this._fromSkippedApp(c)) {
+      markHandled();
       this.lastSync.sent = text; // don't retry this item
       return this._skip('skipped a copy from a program left out');
     }
-    if (!text) return this._picture(concealed);
-    if (text === this.lastSync.sent || text === this.lastSync.received) return;
+    if (!text) {
+      markHandled();
+      return this._picture(concealed);
+    }
     if (concealed) {
+      markHandled();
       this.lastSync.sent = text; // don't retry this item
       return this._skip('skipped a password (concealed item)');
     }
     const size = Buffer.byteLength(text, 'utf8');
     if (size > c.maxKB * 1024 || !P.clipAllowed(text)) {
+      markHandled();
       this.lastSync.sent = text;
       return this._skip('skipped ' + Math.round(size / 1024) + ' KB (over ' + c.maxKB + ' KB)');
+    }
+    // A pending notification can have been superseded while the clipboard was being read.
+    if (repeat) {
+      const current = await this.helper.request('clipboardSequence', {}, 500).catch(() => null);
+      if (!current || this.pendingCopy !== copy) return;
+      if (current.seq !== copy.seq) return markHandled();
     }
     this.images.text();
     const stamp = this.latest.copied('text'); // when the copy happened; the pool adds where (o)
     const { sent } = this.pool.publish({ t: P.T.CLIP, text, ts: stamp.ts });
     console.log(`[clip] text copied here (${text.length} characters, ${why}): ${sent.length ? 'to ' + sent.map((id) => this._name(id)).join(', ') : 'nobody took it'}`);
     if (!sent.length) return;
+    markHandled();
     this.lastSync.sent = text;
     this._remember('out', text);
     this.lastSkip = '';
