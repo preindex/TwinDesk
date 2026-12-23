@@ -5,6 +5,7 @@
 'use strict';
 
 const assert = require('assert');
+const { EventEmitter } = require('events');
 const Clip = require('../clip.js');
 const { Net, fakeClipboard } = require('./support/fake-net.js');
 
@@ -267,6 +268,58 @@ for (const instant of [false, true]) {
     assert.deepStrictEqual(writes(devs.B), ['one', 'one']);
   });
 }
+
+scenario('a fresh Windows copy can send identical clipboard text without echoing a received copy', async () => {
+  const { net, devs } = await world(['A', 'B'], [['A', 'B']], { instant: true });
+  const helper = new EventEmitter();
+  let seq = 0;
+  helper.request = async () => ({ seq });
+  devs.A.clip.useHelper(helper);
+  const notify = (ownerPid) => helper.emit('event', 'clipboard', { seq, ownerPid });
+  const externalPid = process.pid + 1;
+
+  await copy(net, devs.B, 'original text');
+  assert.equal(devs.A.clipboard.text, 'original text');
+  ++seq;
+  notify(process.pid);
+  await devs.A.clip.pollOnce();
+  await net.run();
+  assert.equal(net.sent('clip', 'A').length, 0);
+
+  // Simulate a main-machine clipboard change that has not reached the remote machine.
+  devs.B.clipboard.text = 'different local text';
+  devs.A.clipboard.writeText('original text');
+  ++seq;
+  notify(externalPid);
+  await devs.A.clip.pollOnce();
+  await net.run();
+  assert.equal(devs.B.clipboard.text, 'original text');
+
+  notify(externalPid); // Windows may send more than one notification with the same sequence.
+  await devs.A.clip.pollOnce();
+  assert.equal(net.sent('clip', 'A').length, 1);
+});
+
+scenario('a copy of the initial Windows clipboard text is sent only for a current external update', async () => {
+  const { net, devs } = await world(['A', 'B'], [['A', 'B']], { instant: true });
+  const helper = new EventEmitter();
+  let seq = 1;
+  helper.request = async () => ({ seq });
+  devs.A.clip.useHelper(helper);
+  devs.A.clipboard.text = devs.A.clip.seen = 'initial clipboard text';
+  const externalPid = process.pid + 1;
+
+  helper.emit('event', 'clipboard', { seq, ownerPid: externalPid });
+  ++seq; // Windows changed the clipboard before the pending notification could be used.
+  await devs.A.clip.pollOnce();
+  assert.equal(net.sent('clip', 'A').length, 0);
+
+  ++seq;
+  helper.emit('event', 'clipboard', { seq, ownerPid: externalPid });
+  await devs.A.clip.pollOnce();
+  await net.run();
+  assert.deepEqual(devs.B.clipboard.writes, ['initial clipboard text']);
+});
 
 scenario('each pair its own switches: A sends to C but not to B; B takes nothing from A', async () => {
   // Full mesh of three. A's pair with B: Send off. B's pair with A: Receive off (so B tells A not to send).

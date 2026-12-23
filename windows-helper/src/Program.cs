@@ -550,6 +550,9 @@ namespace MacShare
                         c["desktop"] = desktop;
                         break;
                     // Notifications, copy/paste files
+                    case "clipboardSequence":
+                        c["seq"] = (double)ClipWatch.Sequence();
+                        break;
                     case "notifWatch":
                         bool nOn = Json.Bool(c, "on", false);
                         List<string> selfIds = Strings(c, "self");
